@@ -92,8 +92,10 @@ jobs:
           cat > "$HOME/.rpmmacros" <<EOF
           %_signature gpg
           %_gpg_name $fingerprint
-          %__gpg_sign_cmd %{__gpg} gpg --batch --no-verbose --no-armor --pinentry-mode loopback --passphrase-file $passphrase_file --digest-algo sha256 --detach-sign --sign --output %{__signature_filename} %{__plaintext_filename}
+          %__gpg_sign_cmd %{__gpg} --batch --no-verbose --no-armor --pinentry-mode loopback --passphrase-file $passphrase_file --digest-algo sha256 --local-user %{_gpg_name} --detach-sign --output %{__signature_filename} %{__plaintext_filename}
           EOF
+          gpg --armor --export "$fingerprint" > release-signing-public.gpg
+          rpm --import release-signing-public.gpg
           for package in release/*.rpm; do rpmsign --addsign "$package"; rpm --checksig "$package"; done
           (cd release && find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
           gpg --batch --yes --pinentry-mode loopback --passphrase-file release-signing-passphrase --armor --detach-sign --output release/SHA256SUMS.asc release/SHA256SUMS
