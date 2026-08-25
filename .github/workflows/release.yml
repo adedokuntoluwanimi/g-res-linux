@@ -1,0 +1,151 @@
+name: Build and publish Linux release
+
+on:
+  push:
+    tags:
+      - "linux-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            builder_arch: x64
+            release_arch: x86_64
+            deb_arch: amd64
+            rpm_arch: x86_64
+          - runner: ubuntu-24.04-arm
+            builder_arch: arm64
+            release_arch: arm64
+            deb_arch: arm64
+            rpm_arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build -- --${{ matrix.builder_arch }}
+      - name: Normalize release names
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#linux-v}"
+          mkdir -p release
+          appimage="$(find dist/linux -maxdepth 1 -type f -name '*.AppImage' | head -n1)"
+          deb="$(find dist/linux -maxdepth 1 -type f -name '*.deb' | head -n1)"
+          rpm="$(find dist/linux -maxdepth 1 -type f -name '*.rpm' | head -n1)"
+          test -n "$appimage" && test -n "$deb" && test -n "$rpm"
+          cp "$appimage" "release/G-RES-${version}-linux-${{ matrix.release_arch }}.AppImage"
+          cp "$appimage" "release/G-RES-linux-${{ matrix.release_arch }}.AppImage"
+          cp "$deb" "release/g-res_${version}_${{ matrix.deb_arch }}.deb"
+          cp "$rpm" "release/g-res-${version}-1.${{ matrix.rpm_arch }}.rpm"
+          find dist/linux -maxdepth 1 -type f \( -name 'latest-linux*.yml' -o -name '*.blockmap' \) -exec cp {} release/ \;
+          npm sbom --sbom-format cyclonedx > "release/G-RES-${version}-${{ matrix.release_arch }}.cdx.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.release_arch }}
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          path: release
+          merge-multiple: true
+      - name: Install signing and repository tools
+        run: sudo apt-get update && sudo apt-get install -y apt-utils createrepo-c rpm gnupg
+      - name: Import release signing key
+        env:
+          GRES_LINUX_GPG_PRIVATE_KEY: ${{ secrets.GRES_LINUX_GPG_PRIVATE_KEY }}
+          GRES_LINUX_GPG_PASSPHRASE: ${{ secrets.GRES_LINUX_GPG_PASSPHRASE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GRES_LINUX_GPG_PRIVATE_KEY" && test -n "$GRES_LINUX_GPG_PASSPHRASE"
+          printf '%s' "$GRES_LINUX_GPG_PRIVATE_KEY" | base64 --decode | gpg --batch --import
+          fingerprint="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test -n "$fingerprint"
+          printf '%s' "$fingerprint" > release-signing-fingerprint
+          printf '%s' "$GRES_LINUX_GPG_PASSPHRASE" > release-signing-passphrase
+          chmod 0600 release-signing-passphrase
+      - name: Sign RPM packages and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          fingerprint="$(cat release-signing-fingerprint)"
+          passphrase_file="$PWD/release-signing-passphrase"
+          cat > "$HOME/.rpmmacros" <<EOF
+          %_signature gpg
+          %_gpg_name $fingerprint
+          %__gpg_sign_cmd %{__gpg} gpg --batch --no-verbose --no-armor --pinentry-mode loopback --passphrase-file $passphrase_file --digest-algo sha256 --detach-sign --sign --output %{__signature_filename} %{__plaintext_filename}
+          EOF
+          for package in release/*.rpm; do rpmsign --addsign "$package"; rpm --checksig "$package"; done
+          (cd release && find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file release-signing-passphrase --armor --detach-sign --output release/SHA256SUMS.asc release/SHA256SUMS
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh release create "$GITHUB_REF_NAME" release/* --title "G-RES Linux ${GITHUB_REF_NAME#linux-v}" --notes "Signed G-RES Linux release for x86_64 and ARM64."
+      - name: Build apt/rpm repository site
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p public-site/apt/pool/main public-site/apt/dists/stable/main/binary-amd64 public-site/apt/dists/stable/main/binary-arm64 public-site/rpm/x86_64 public-site/rpm/aarch64
+          cp release/*.deb public-site/apt/pool/main/
+          cp release/*x86_64.rpm public-site/rpm/x86_64/
+          cp release/*aarch64.rpm public-site/rpm/aarch64/
+          cp linux/install.sh public-site/install.sh
+          cp site/index.html public-site/index.html
+          touch public-site/.nojekyll
+          gpg --armor --export "$(cat release-signing-fingerprint)" > public-site/gpg.key
+          dpkg-scanpackages --arch amd64 public-site/apt/pool/main /dev/null > public-site/apt/dists/stable/main/binary-amd64/Packages
+          gzip -9c public-site/apt/dists/stable/main/binary-amd64/Packages > public-site/apt/dists/stable/main/binary-amd64/Packages.gz
+          dpkg-scanpackages --arch arm64 public-site/apt/pool/main /dev/null > public-site/apt/dists/stable/main/binary-arm64/Packages
+          gzip -9c public-site/apt/dists/stable/main/binary-arm64/Packages > public-site/apt/dists/stable/main/binary-arm64/Packages.gz
+          (cd public-site/apt && apt-ftparchive release dists/stable > dists/stable/Release)
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file release-signing-passphrase --clearsign --output public-site/apt/dists/stable/InRelease public-site/apt/dists/stable/Release
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file release-signing-passphrase --armor --detach-sign --output public-site/apt/dists/stable/Release.gpg public-site/apt/dists/stable/Release
+          createrepo_c public-site/rpm/x86_64
+          createrepo_c public-site/rpm/aarch64
+          cat > public-site/rpm/g-res.repo <<'EOF'
+          [g-res]
+          name=G-RES Linux
+          baseurl=https://adedokuntoluwanimi.github.io/g-res-linux/rpm/$basearch
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=0
+          gpgkey=https://adedokuntoluwanimi.github.io/g-res-linux/gpg.key
+          EOF
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public-site
+
+  deploy-pages:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy package repositories to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

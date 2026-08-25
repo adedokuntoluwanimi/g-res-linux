@@ -1,0 +1,47 @@
+{
+  "name": "g-res-linux",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Signed Linux desktop shell for G-RES",
+  "author": "Terracode Analytics <terracodeanalytics@gmail.com>",
+  "license": "UNLICENSED",
+  "main": "linux-desktop/main.js",
+  "scripts": {
+    "build": "electron-builder --linux AppImage deb rpm --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.9"
+  },
+  "devDependencies": {
+    "electron": "44.0.0",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "com.terracodeanalytics.gres",
+    "productName": "G-RES",
+    "asar": true,
+    "directories": {
+      "output": "dist/linux"
+    },
+    "files": [
+      "linux-desktop/**/*",
+      "icons/icon-512.png",
+      "package.json"
+    ],
+    "linux": {
+      "executableName": "g-res",
+      "icon": "icons/icon-512.png",
+      "category": "Science",
+      "maintainer": "Terracode Analytics <terracodeanalytics@gmail.com>",
+      "synopsis": "Electrical resistivity processing and reporting",
+      "description": "G-RES desktop client for 2D ERT, TDIP and VES processing, interpretation and reporting.",
+      "artifactName": "G-RES-${version}-linux-${arch}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "adedokuntoluwanimi",
+      "repo": "g-res-linux",
+      "releaseType": "release"
+    }
+  }
+}
