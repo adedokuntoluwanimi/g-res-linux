@@ -116,24 +116,18 @@ jobs:
           cp site/index.html public-site/index.html
           touch public-site/.nojekyll
           gpg --armor --export "$(cat release-signing-fingerprint)" > public-site/gpg.key
-          dpkg-scanpackages --arch amd64 public-site/apt/pool/main /dev/null > public-site/apt/dists/stable/main/binary-amd64/Packages
+          (cd public-site/apt && dpkg-scanpackages --arch amd64 pool/main /dev/null > dists/stable/main/binary-amd64/Packages)
           gzip -9c public-site/apt/dists/stable/main/binary-amd64/Packages > public-site/apt/dists/stable/main/binary-amd64/Packages.gz
-          dpkg-scanpackages --arch arm64 public-site/apt/pool/main /dev/null > public-site/apt/dists/stable/main/binary-arm64/Packages
+          (cd public-site/apt && dpkg-scanpackages --arch arm64 pool/main /dev/null > dists/stable/main/binary-arm64/Packages)
           gzip -9c public-site/apt/dists/stable/main/binary-arm64/Packages > public-site/apt/dists/stable/main/binary-arm64/Packages.gz
           (cd public-site/apt && apt-ftparchive release dists/stable > dists/stable/Release)
           gpg --batch --yes --pinentry-mode loopback --passphrase-file release-signing-passphrase --clearsign --output public-site/apt/dists/stable/InRelease public-site/apt/dists/stable/Release
           gpg --batch --yes --pinentry-mode loopback --passphrase-file release-signing-passphrase --armor --detach-sign --output public-site/apt/dists/stable/Release.gpg public-site/apt/dists/stable/Release
           createrepo_c public-site/rpm/x86_64
           createrepo_c public-site/rpm/aarch64
-          cat > public-site/rpm/g-res.repo <<'EOF'
-          [g-res]
-          name=G-RES Linux
-          baseurl=https://adedokuntoluwanimi.github.io/g-res-linux/rpm/$basearch
-          enabled=1
-          gpgcheck=1
-          repo_gpgcheck=0
-          gpgkey=https://adedokuntoluwanimi.github.io/g-res-linux/gpg.key
-          EOF
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file release-signing-passphrase --armor --detach-sign --output public-site/rpm/x86_64/repodata/repomd.xml.asc public-site/rpm/x86_64/repodata/repomd.xml
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file release-signing-passphrase --armor --detach-sign --output public-site/rpm/aarch64/repodata/repomd.xml.asc public-site/rpm/aarch64/repodata/repomd.xml
+          cp site/g-res.repo public-site/rpm/g-res.repo
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public-site

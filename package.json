@@ -1,6 +1,6 @@
 {
-  "name": "g-res-linux",
-  "version": "1.0.1",
+  "name": "g-res",
+  "version": "1.0.2",
   "private": true,
   "description": "Signed Linux desktop shell for G-RES",
   "author": "Terracode Analytics <terracodeanalytics@gmail.com>",
